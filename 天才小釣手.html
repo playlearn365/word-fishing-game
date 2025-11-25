@@ -1,0 +1,711 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>天才小釣手：生字配對遊戲（GitHub 版）</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Tone.js 聲音庫 -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+    <!-- Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700&family=Varela+Round&display=swap" rel="stylesheet">
+    
+    <style>
+        body {
+            font-family: 'Varela Round', 'Noto Sans TC', sans-serif;
+            background: linear-gradient(180deg, #e0f2fe 0%, #0ea5e9 100%);
+            min-height: 100vh;
+            overflow-x: hidden;
+        }
+
+        /* 泡泡動畫背景 */
+        .bubble {
+            position: absolute;
+            background: rgba(255, 255, 255, 0.3);
+            border-radius: 50%;
+            z-index: 0;
+            animation: floatUp linear infinite;
+        }
+        @keyframes floatUp {
+            0% { transform: translateY(100vh) scale(0); opacity: 0; }
+            50% { opacity: 1; }
+            100% { transform: translateY(-10vh) scale(1); opacity: 0; }
+        }
+
+        /* 翻牌特效核心 CSS */
+        .card-container {
+            perspective: 1000px;
+            cursor: pointer;
+            width: 80px;
+            height: 106px;
+            margin: 6px;
+            transition: opacity 0.3s ease;
+        }
+
+        @media (min-width: 768px) {
+            .card-container {
+                width: 120px;
+                height: 160px;
+                margin: 12px;
+            }
+        }
+        
+        .card-inner {
+            position: relative;
+            width: 100%;
+            height: 100%;
+            text-align: center;
+            transition: transform 0.6s;
+            transform-style: preserve-3d;
+            border-radius: 12px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.15);
+        }
+
+        .card-container.flipped .card-inner {
+            transform: rotateY(180deg);
+        }
+        
+        /* 配對成功原地消失 */
+        .card-container.matched {
+            opacity: 0;
+            pointer-events: none;
+        }
+
+        .card-front, .card-back {
+            position: absolute;
+            width: 100%;
+            height: 100%;
+            -webkit-backface-visibility: hidden;
+            backface-visibility: hidden;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border-radius: 12px;
+            border: 3px solid white;
+        }
+
+        /* A組 (藍色魚) */
+        .card-front.type-a {
+            background-color: #3b82f6;
+            background-image: repeating-linear-gradient(45deg, #3b82f6 0, #3b82f6 8px, #2563eb 8px, #2563eb 16px);
+            color: white;
+            font-size: 1.5rem;
+        }
+
+        /* B組 (橘色魚) */
+        .card-front.type-b {
+            background-color: #f97316;
+            background-image: repeating-linear-gradient(45deg, #f97316 0, #f97316 8px, #ea580c 8px, #ea580c 16px);
+            color: white;
+            font-size: 1.5rem;
+        }
+        
+        @media (min-width: 768px) {
+            .card-front.type-a, .card-front.type-b {
+                font-size: 2rem;
+            }
+        }
+
+        .card-back {
+            background-color: white;
+            transform: rotateY(180deg);
+            overflow: hidden;
+            padding: 4px;
+        }
+
+        .card-back img {
+            width: 100%;
+            height: 100%;
+            object-fit: contain;
+        }
+
+        /* 魚簍進魚動畫 */
+        @keyframes basketCatch {
+            0% { transform: scale(1); }
+            40% { transform: scale(1.4) rotate(-10deg); }
+            70% { transform: scale(1.2) rotate(10deg); }
+            100% { transform: scale(1); }
+        }
+        .bucket-anim {
+            animation: basketCatch 0.5s ease-in-out;
+        }
+    </style>
+</head>
+<body class="flex flex-col items-center min-h-screen pb-10">
+
+    <!-- 背景泡泡容器 -->
+    <div id="bubbles-container" class="fixed inset-0 pointer-events-none overflow-hidden h-full w-full"></div>
+
+    <!-- 標題與分數區 -->
+    <header class="w-full max-w-5xl p-3 flex justify-between items-center z-20 bg-white/80 backdrop-blur-md sticky top-0 shadow-lg rounded-b-2xl mb-4">
+        <div>
+            <h1 class="text-xl md:text-2xl font-bold text-blue-800">🎣 天才小釣手</h1>
+            <p class="text-xs text-blue-600 hidden md:block">左邊翻一張，右邊翻一張</p>
+        </div>
+        
+        <div class="flex items-center space-x-4">
+            <!-- 魚簍計分 -->
+            <div id="score-board" class="flex items-center bg-yellow-100 px-4 py-2 rounded-full border-4 border-yellow-400 shadow-md transition-transform">
+                <span class="text-3xl mr-2 drop-shadow-sm">🪣</span>
+                <div class="flex flex-col items-end">
+                    <span class="text-[10px] text-yellow-800 font-bold">魚簍</span>
+                    <span class="text-xl font-black text-yellow-700" id="score-display">0 / 0</span>
+                </div>
+            </div>
+            
+            <!-- 重玩按鈕 -->
+            <button onclick="startGame()" id="restart-btn" class="hidden bg-blue-400 hover:bg-blue-500 text-white p-2 rounded-full shadow-md transition">
+                🔄
+            </button>
+        </div>
+    </header>
+
+    <!-- 狀態訊息 -->
+    <p id="status-message" class="text-lg text-white font-bold drop-shadow-md mb-2 z-10 text-center px-4">
+        正在準備釣竿...
+    </p>
+
+    <!-- 遊戲區域 -->
+    <div id="game-container" class="w-full max-w-6xl px-2 mb-10 hidden flex flex-col md:flex-row gap-4 md:gap-8 justify-center items-start">
+        
+        <!-- A區 (藍色) -->
+        <div class="w-full md:flex-1 bg-blue-100/40 backdrop-blur-sm rounded-2xl border-2 border-blue-300 p-3 relative min-h-[300px]">
+            <div class="sticky top-0 z-10 bg-blue-600 text-white px-4 py-2 rounded-full shadow-md font-bold border-2 border-white text-center w-max mx-auto mb-2 md:-mt-7 md:mx-0 md:absolute md:-top-4 md:left-4">
+                🟦 藍色池塘
+            </div>
+            <div id="grid-a" class="flex flex-wrap justify-center content-start gap-2 mt-4 pt-2">
+            </div>
+        </div>
+
+        <!-- B區 (橘色) -->
+        <div class="w-full md:flex-1 bg-orange-100/40 backdrop-blur-sm rounded-2xl border-2 border-orange-300 p-3 relative min-h-[300px]">
+            <div class="sticky top-0 z-10 bg-orange-600 text-white px-4 py-2 rounded-full shadow-md font-bold border-2 border-white text-center w-max mx-auto mb-2 md:-mt-7 md:mx-0 md:absolute md:-top-4 md:left-4">
+                🟧 橘色池塘
+            </div>
+            <div id="grid-b" class="flex flex-wrap justify-center content-start gap-2 mt-4 pt-2">
+            </div>
+        </div>
+
+    </div>
+
+    <!-- 開始畫面 -->
+    <div id="start-screen" class="flex flex-col items-center z-10 mt-10">
+        <div class="bg-white p-8 rounded-3xl shadow-2xl max-w-md text-center mx-4 border-4 border-blue-200">
+            <div class="text-6xl mb-4 animate-bounce">🐠</div>
+            <h2 class="text-2xl font-bold text-gray-800 mb-2">準備好去釣魚了嗎？</h2>
+            <p class="text-gray-600 mb-6 text-lg font-bold">
+                請在<span class="text-blue-600">藍色池塘</span>和<span class="text-orange-600">橘色池塘</span>各選一張
+            </p>
+            <button id="start-button" onclick="startGame()" class="w-full bg-blue-500 hover:bg-blue-600 text-white font-bold py-3 px-8 rounded-xl text-xl shadow-lg transform transition hover:scale-105 disabled:opacity-50 disabled:cursor-not-allowed" disabled>
+                開始釣魚！
+            </button>
+            <p id="card-info" class="mt-4 text-xs text-gray-500">目前有 0 組配對 (最少 4 組 / 最多 16 組)</p>
+        </div>
+    </div>
+
+    <!-- 勝利畫面 -->
+    <div id="win-modal" class="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50 hidden">
+        <div class="bg-white p-8 rounded-3xl shadow-2xl w-full max-w-md text-center transform scale-100 transition-transform">
+            <div class="text-6xl mb-4 animate-bounce">🏆</div>
+            <h2 class="text-3xl font-extrabold text-blue-600 mb-2">太厲害了！</h2>
+            <p class="text-xl text-gray-700 mb-6">你把所有的魚都釣光光了！</p>
+            <div class="flex justify-center space-x-4">
+                <button onclick="startGame()" class="bg-blue-500 hover:bg-blue-600 text-white font-bold py-3 px-6 rounded-lg text-lg shadow-lg">
+                    再玩一次
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 老師管理面板（localStorage 版） -->
+    <div id="teacher-panel" class="w-full max-w-4xl px-4 mt-8 z-20">
+        <div class="bg-white rounded-2xl shadow-xl overflow-hidden border border-blue-200">
+            <button onclick="toggleTeacherPanel()" class="w-full bg-blue-50 hover:bg-blue-100 text-blue-800 font-bold py-3 px-6 text-left flex justify-between items-center transition">
+                <span>👨‍🏫 老師專用：魚池管理面板 (配對設定)</span>
+                <span id="panel-toggle-icon">▼</span>
+            </button>
+
+            <div id="panel-content" class="p-6 hidden">
+                <div class="flex flex-col md:flex-row md:items-center md:justify-between mb-4 gap-2">
+                    <p class="text-sm text-gray-500">
+                        📍 設定好的配對會儲存在 <span class="font-mono bg-gray-100 px-1 rounded">localStorage</span>，同一台電腦下次打開還在。
+                    </p>
+                    <span class="text-xs bg-yellow-100 text-yellow-800 px-2 py-1 rounded-full border border-yellow-300">最少 4 組 / 最多 16 組</span>
+                </div>
+
+                <!-- 編輯區 -->
+                <div id="pair-list" class="space-y-6 mb-6">
+                    <!-- JS 產生 -->
+                </div>
+
+                <button onclick="addPairEntry()" id="add-pair-btn" class="w-full py-3 border-2 border-dashed border-blue-300 text-blue-500 rounded-xl hover:bg-blue-50 font-bold mb-6 transition">
+                    + 新增一組配對 (魚 A + 魚 B)
+                </button>
+
+                <!-- 功能按鈕 -->
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <button onclick="saveGameData()" class="bg-green-500 hover:bg-green-600 text-white font-bold py-3 px-6 rounded-xl shadow-md flex items-center justify-center">
+                        💾 儲存設定（寫入本機）
+                    </button>
+                    <button onclick="resetAllData()" class="bg-red-500 hover:bg-red-600 text-white font-bold py-3 px-6 rounded-xl shadow-md flex items-center justify-center">
+                        🧹 清除全部配對（恢復預設）
+                    </button>
+                </div>
+
+                <p id="share-msg" class="mt-2 text-center text-sm font-bold text-purple-600 h-6"></p>
+            </div>
+        </div>
+    </div>
+
+    <!-- 版權 -->
+    <footer class="mt-8 text-white/60 text-sm text-center z-10">
+        © 2024 幼兒釣魚配對遊戲 | GitHub 版（localStorage 儲存）
+    </footer>
+
+    <script>
+        // ====== 遊戲設定 ======
+        const MIN_PAIRS = 4;
+        const MAX_PAIRS = 16;
+        const STORAGE_KEY = 'fishing_game_pairs_v1';
+
+        let GAME_DATA = [];           // [{ id, imgA, imgB }, ...]
+        let flippedCards = [];        // DOM 元素
+        let matchedPairsCount = 0;
+        let isLockBoard = false;
+
+        // 音效
+        let flipSynth = null;
+        let matchSynth = null;
+        let winSynth = null;
+
+        // DOM 元素
+        const statusMsg = document.getElementById('status-message');
+        const gameContainer = document.getElementById('game-container');
+        const gridA = document.getElementById('grid-a');
+        const gridB = document.getElementById('grid-b');
+        const startScreen = document.getElementById('start-screen');
+        const startButton = document.getElementById('start-button');
+        const scoreDisplay = document.getElementById('score-display');
+        const pairListEl = document.getElementById('pair-list');
+        const cardInfo = document.getElementById('card-info');
+        const addPairBtn = document.getElementById('add-pair-btn');
+        const winModal = document.getElementById('win-modal');
+        const bubblesContainer = document.getElementById('bubbles-container');
+
+        function initSound() {
+            if (!window.Tone) {
+                console.warn('Tone.js 尚未載入，將沒有音效');
+                return;
+            }
+            flipSynth = new Tone.MembraneSynth({
+                pitchDecay: 0.05,
+                octaves: 2,
+                oscillator: { type: "sine" },
+                envelope: { attack: 0.001, decay: 0.2, sustain: 0, release: 0.1 }
+            }).toDestination();
+            flipSynth.volume.value = -5;
+
+            matchSynth = new Tone.PolySynth(Tone.Synth, {
+                volume: -5,
+                oscillator: { type: "triangle" },
+                envelope: { attack: 0.01, decay: 0.1, sustain: 0.1, release: 0.5 }
+            }).toDestination();
+
+            winSynth = new Tone.Synth().toDestination();
+        }
+
+        function createDefaultData() {
+            return [
+                { id: Date.now(),     imgA: "https://placehold.co/200x200/3b82f6/FFF?text=A1", imgB: "https://placehold.co/200x200/f97316/FFF?text=B1" },
+                { id: Date.now() + 1, imgA: "https://placehold.co/200x200/3b82f6/FFF?text=A2", imgB: "https://placehold.co/200x200/f97316/FFF?text=B2" },
+                { id: Date.now() + 2, imgA: "https://placehold.co/200x200/3b82f6/FFF?text=A3", imgB: "https://placehold.co/200x200/f97316/FFF?text=B3" },
+                { id: Date.now() + 3, imgA: "https://placehold.co/200x200/3b82f6/FFF?text=A4", imgB: "https://placehold.co/200x200/f97316/FFF?text=B4" }
+            ];
+        }
+
+        function loadGameDataFromLocal() {
+            try {
+                const raw = localStorage.getItem(STORAGE_KEY);
+                if (raw) {
+                    const parsed = JSON.parse(raw);
+                    if (Array.isArray(parsed) && parsed.length > 0) {
+                        GAME_DATA = parsed;
+                        return;
+                    }
+                }
+            } catch (e) {
+                console.warn('localStorage 讀取失敗，使用預設資料', e);
+            }
+            GAME_DATA = createDefaultData();
+        }
+
+        function updateUIState() {
+            const pairCount = GAME_DATA.length;
+            cardInfo.textContent = `目前有 ${pairCount} 組配對 (最少 ${MIN_PAIRS} 組 / 最多 ${MAX_PAIRS} 組)`;
+            
+            if (pairCount < MIN_PAIRS) {
+                statusMsg.textContent = `⚠️ 需要最少 ${MIN_PAIRS} 組配對才能開始遊戲`;
+                startButton.disabled = true;
+                startButton.classList.add('opacity-50', 'cursor-not-allowed');
+            } else {
+                statusMsg.textContent = "準備完成，請點擊開始！";
+                startButton.disabled = false;
+                startButton.classList.remove('opacity-50', 'cursor-not-allowed');
+            }
+
+            addPairBtn.disabled = pairCount >= MAX_PAIRS;
+            addPairBtn.textContent = pairCount >= MAX_PAIRS ? "已達最大數量限制" : "+ 新增一組配對 (魚 A + 魚 B)";
+        }
+
+        // ====== 遊戲流程 ======
+        function startGame() {
+            if (GAME_DATA.length < MIN_PAIRS) {
+                alert(`請先在「老師專用面板」中設定至少 ${MIN_PAIRS} 組配對圖片！`);
+                return;
+            }
+
+            startScreen.classList.add('hidden');
+            gameContainer.classList.remove('hidden');
+            document.getElementById('restart-btn').classList.remove('hidden');
+            document.getElementById('panel-content').classList.add('hidden');
+            winModal.classList.add('hidden');
+            statusMsg.textContent = "遊戲開始！";
+
+            matchedPairsCount = 0;
+            scoreDisplay.textContent = `0 / ${GAME_DATA.length}`;
+            flippedCards = [];
+            isLockBoard = false;
+
+            const cardsA = [];
+            const cardsB = [];
+
+            GAME_DATA.forEach((pair, index) => {
+                cardsA.push({
+                    uniqueId: `pair${index}_a`,
+                    pairId: index,
+                    content: pair.imgA,
+                    type: 'A'
+                });
+                cardsB.push({
+                    uniqueId: `pair${index}_b`,
+                    pairId: index,
+                    content: pair.imgB,
+                    type: 'B'
+                });
+            });
+
+            cardsA.sort(() => 0.5 - Math.random());
+            cardsB.sort(() => 0.5 - Math.random());
+
+            renderZone(gridA, cardsA);
+            renderZone(gridB, cardsB);
+        }
+        window.startGame = startGame;
+
+        function renderZone(container, cards) {
+            container.innerHTML = '';
+            cards.forEach(card => {
+                const cardEl = document.createElement('div');
+                cardEl.className = 'card-container';
+                cardEl.dataset.id = card.uniqueId;
+                cardEl.dataset.pairId = card.pairId;
+                cardEl.dataset.type = card.type;
+
+                const frontClass = card.type === 'A' ? 'card-front type-a' : 'card-front type-b';
+                const icon = card.type === 'A' ? '🐟' : '🐠';
+
+                cardEl.innerHTML = `
+                    <div class="card-inner">
+                        <div class="${frontClass}">
+                            ${icon}
+                        </div>
+                        <div class="card-back">
+                            <img src="${card.content}" alt="content">
+                        </div>
+                    </div>
+                `;
+
+                cardEl.addEventListener('click', () => flipCard(cardEl));
+                container.appendChild(cardEl);
+            });
+        }
+
+        async function flipCard(cardEl) {
+            if (isLockBoard) return;
+            if (cardEl.classList.contains('flipped')) return;
+            if (cardEl.classList.contains('matched')) return;
+
+            // 同區連點：第一張直接蓋回去，改記新的一張
+            if (flippedCards.length === 1) {
+                const firstCard = flippedCards[0];
+                if (firstCard.dataset.type === cardEl.dataset.type) {
+                    firstCard.classList.remove('flipped');
+                    flippedCards = [];
+                }
+            }
+
+            if (window.Tone && flipSynth) {
+                if (Tone.context.state !== 'running') await Tone.start();
+                flipSynth.triggerAttackRelease("C2", "32n");
+            }
+
+            cardEl.classList.add('flipped');
+            flippedCards.push(cardEl);
+
+            if (flippedCards.length === 2) {
+                checkForMatch();
+            }
+        }
+
+        function checkForMatch() {
+            isLockBoard = true;
+            const [card1, card2] = flippedCards;
+            const isMatch = card1.dataset.pairId === card2.dataset.pairId;
+
+            if (isMatch) {
+                disableCards();
+            } else {
+                unflipCards();
+            }
+        }
+
+        function disableCards() {
+            if (window.Tone && matchSynth) {
+                matchSynth.triggerAttackRelease(["C5", "E5", "G5", "C6"], "8n");
+            }
+            
+            setTimeout(() => {
+                const basket = document.getElementById('score-board');
+
+                flippedCards.forEach(card => {
+                    card.classList.add('matched');
+
+                    const rect = card.getBoundingClientRect();
+                    const basketRect = basket.getBoundingClientRect();
+                    
+                    const clone = card.cloneNode(true);
+                    clone.style.position = 'fixed';
+                    clone.style.left = rect.left + 'px';
+                    clone.style.top = rect.top + 'px';
+                    clone.style.width = rect.width + 'px';
+                    clone.style.height = rect.height + 'px';
+                    clone.style.margin = '0';
+                    clone.style.zIndex = '1000';
+                    clone.style.pointerEvents = 'none';
+                    clone.classList.remove('card-container', 'flipped');
+                    
+                    const inner = clone.querySelector('.card-inner');
+                    inner.style.transform = 'rotateY(180deg)';
+                    inner.style.boxShadow = '0 10px 15px rgba(0,0,0,0.3)';
+                    
+                    document.body.appendChild(clone);
+
+                    const targetX = basketRect.left + basketRect.width / 2 - rect.width / 2;
+                    const targetY = basketRect.top + basketRect.height / 2 - rect.height / 2;
+
+                    void clone.offsetWidth;
+                    clone.style.transition = 'all 0.8s cubic-bezier(0.2, 0.8, 0.2, 1)';
+                    clone.style.transform = `translate(${targetX - rect.left}px, ${targetY - rect.top}px) scale(0.1)`;
+                    clone.style.opacity = '0.5';
+
+                    setTimeout(() => {
+                        clone.remove();
+                    }, 800);
+                });
+
+                setTimeout(() => {
+                    matchedPairsCount++;
+                    updateScore();
+                    if (matchedPairsCount === GAME_DATA.length) {
+                        setTimeout(handleWin, 500);
+                    }
+                }, 600);
+
+                resetBoard();
+            }, 1500);
+        }
+
+        function unflipCards() {
+            setTimeout(() => {
+                flippedCards.forEach(card => {
+                    card.classList.remove('flipped');
+                });
+                resetBoard();
+            }, 1000);
+        }
+
+        function resetBoard() {
+            isLockBoard = false;
+            flippedCards = [];
+        }
+
+        function updateScore() {
+            scoreDisplay.textContent = `${matchedPairsCount} / ${GAME_DATA.length}`;
+            const bucket = document.getElementById('score-board');
+            bucket.classList.remove('bucket-anim');
+            void bucket.offsetWidth;
+            bucket.classList.add('bucket-anim');
+        }
+
+        function handleWin() {
+            if (window.Tone && winSynth) {
+                winSynth.triggerAttackRelease("C4", "8n");
+                setTimeout(() => winSynth.triggerAttackRelease("E4", "8n"), 200);
+                setTimeout(() => winSynth.triggerAttackRelease("G4", "8n"), 400);
+            }
+            winModal.classList.remove('hidden');
+        }
+
+        // ====== 老師面板 ======
+        function toggleTeacherPanel() {
+            const content = document.getElementById('panel-content');
+            const icon = document.getElementById('panel-toggle-icon');
+            content.classList.toggle('hidden');
+            icon.textContent = content.classList.contains('hidden') ? '▼' : '▲';
+        }
+        window.toggleTeacherPanel = toggleTeacherPanel;
+
+        function renderTeacherPanel() {
+            pairListEl.innerHTML = '';
+            GAME_DATA.forEach((pair, index) => {
+                const el = document.createElement('div');
+                el.className = 'bg-blue-50 border border-blue-200 rounded-xl p-4 flex flex-col md:flex-row gap-4 items-center relative';
+                el.innerHTML = `
+                    <div class="absolute top-2 left-2 bg-blue-500 text-white text-xs px-2 py-1 rounded-full">組別 ${index + 1}</div>
+                    <button onclick="removePair(${index})" class="absolute top-2 right-2 text-red-500 hover:bg-red-100 p-1 rounded-full">🗑️</button>
+                    
+                    <div class="flex-1 w-full text-center">
+                        <p class="text-sm font-bold text-blue-600 mb-2">🟦 藍色池塘</p>
+                        <div class="relative w-full h-24 bg-white border-2 border-dashed border-gray-300 rounded-lg overflow-hidden cursor-pointer hover:border-blue-400 transition" onclick="document.getElementById('file-a-${index}').click()">
+                            <img src="${pair.imgA || ''}" class="w-full h-full object-contain ${pair.imgA ? '' : 'hidden'}" id="preview-a-${index}">
+                            <div class="absolute inset-0 flex items-center justify-center text-gray-400 ${pair.imgA ? 'hidden' : ''}">
+                                點擊上傳
+                            </div>
+                        </div>
+                        <input type="file" id="file-a-${index}" class="hidden" accept="image/*" onchange="handleImageUpload(this, ${index}, 'imgA')">
+                    </div>
+
+                    <div class="text-xl text-gray-300">↔️</div>
+
+                    <div class="flex-1 w-full text-center">
+                        <p class="text-sm font-bold text-orange-600 mb-2">🟧 橘色池塘</p>
+                        <div class="relative w-full h-24 bg-white border-2 border-dashed border-gray-300 rounded-lg overflow-hidden cursor-pointer hover:border-orange-400 transition" onclick="document.getElementById('file-b-${index}').click()">
+                            <img src="${pair.imgB || ''}" class="w-full h-full object-contain ${pair.imgB ? '' : 'hidden'}" id="preview-b-${index}">
+                            <div class="absolute inset-0 flex items-center justify-center text-gray-400 ${pair.imgB ? 'hidden' : ''}">
+                                點擊上傳
+                            </div>
+                        </div>
+                        <input type="file" id="file-b-${index}" class="hidden" accept="image/*" onchange="handleImageUpload(this, ${index}, 'imgB')">
+                    </div>
+                `;
+                pairListEl.appendChild(el);
+            });
+        }
+
+        function addPairEntry() {
+            if (GAME_DATA.length >= MAX_PAIRS) return;
+            GAME_DATA.push({ id: Date.now(), imgA: '', imgB: '' });
+            renderTeacherPanel();
+            updateUIState();
+        }
+        window.addPairEntry = addPairEntry;
+
+        function removePair(index) {
+            if (confirm("確定要刪除這組配對嗎？")) {
+                GAME_DATA.splice(index, 1);
+                renderTeacherPanel();
+                updateUIState();
+            }
+        }
+        window.removePair = removePair;
+
+        function handleImageUpload(input, index, key) {
+            const file = input.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                const img = new Image();
+                img.onload = function() {
+                    const canvas = document.createElement('canvas');
+                    const ctx = canvas.getContext('2d');
+                    const MAX_SIZE = 400;
+                    let w = img.width;
+                    let h = img.height;
+                    
+                    if (w > h) {
+                        if (w > MAX_SIZE) { h *= MAX_SIZE / w; w = MAX_SIZE; }
+                    } else {
+                        if (h > MAX_SIZE) { w *= MAX_SIZE / h; h = MAX_SIZE; }
+                    }
+                    
+                    canvas.width = w;
+                    canvas.height = h;
+                    ctx.drawImage(img, 0, 0, w, h);
+                    
+                    GAME_DATA[index][key] = canvas.toDataURL('image/jpeg', 0.7);
+                    renderTeacherPanel();
+                };
+                img.src = e.target.result;
+            };
+            reader.readAsDataURL(file);
+        }
+        window.handleImageUpload = handleImageUpload;
+
+        function saveGameData() {
+            const cleanData = GAME_DATA.filter(p => p.imgA && p.imgB);
+            if (cleanData.length < MIN_PAIRS) {
+                alert(`至少需要完整設定 ${MIN_PAIRS} 組圖片才能儲存！`);
+                return;
+            }
+            try {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(cleanData));
+                GAME_DATA = cleanData;
+                renderTeacherPanel();
+                updateUIState();
+                alert("✅ 已儲存到本機（同一台電腦下次打開還在）");
+            } catch (e) {
+                console.error(e);
+                alert("儲存失敗，請檢查瀏覽器是否允許 localStorage。");
+            }
+        }
+        window.saveGameData = saveGameData;
+
+        function resetAllData() {
+            if (!confirm("確定要清除全部配對並恢復預設範例嗎？")) return;
+            localStorage.removeItem(STORAGE_KEY);
+            GAME_DATA = createDefaultData();
+            renderTeacherPanel();
+            updateUIState();
+            alert("已恢復預設範例。");
+        }
+        window.resetAllData = resetAllData;
+
+        // ====== 泡泡背景 ======
+        function createBubbles() {
+            setInterval(() => {
+                const bubble = document.createElement('div');
+                bubble.className = 'bubble';
+                const size = Math.random() * 40 + 10;
+                bubble.style.width = `${size}px`;
+                bubble.style.height = `${size}px`;
+                bubble.style.left = `${Math.random() * 100}vw`;
+                bubble.style.animationDuration = `${Math.random() * 5 + 5}s`;
+                bubblesContainer.appendChild(bubble);
+                setTimeout(() => bubble.remove(), 10000);
+            }, 500);
+        }
+
+        function init() {
+            createBubbles();
+            initSound();
+            loadGameDataFromLocal();
+            updateUIState();
+            renderTeacherPanel();
+        }
+
+        window.onload = init;
+    </script>
+</body>
+</html>
